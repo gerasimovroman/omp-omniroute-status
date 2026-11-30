@@ -9,7 +9,7 @@ export default function omniStatusExtension(pi: ExtensionAPI): void {
 
   pi.setLabel('OmniRoute Quotas');
 
-  type TimerHandle = unknown;
+  type TimerHandle = Parameters<ExtensionContext['clearTimer']>[0] extends never ? unknown : unknown;
   let widgetActive = false;
   let widgetTimer: TimerHandle | null = null;
 
@@ -18,16 +18,16 @@ export default function omniStatusExtension(pi: ExtensionAPI): void {
     try {
       const data = await fetchUsage({ compact: true });
       const lines = formatWidgetLines(data, 6);
-      ctx.ui.setWidget?.('omni-quota', lines, { placement: 'aboveEditor' });
+      ctx.ui.setWidget('omni-quota', lines, { placement: 'aboveEditor' });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      ctx.ui.setWidget?.('omni-quota', [`OmniRoute error: ${msg}`], { placement: 'aboveEditor' });
+      ctx.ui.setWidget('omni-quota', [`OmniRoute error: ${msg}`], { placement: 'aboveEditor' });
     }
   }
 
   function clearWidget(ctx: ExtensionContext): void {
     if (widgetTimer !== null) {
-      ctx.clearTimer?.(widgetTimer as Parameters<NonNullable<ExtensionContext['clearTimer']>>[0]);
+      ctx.clearTimer?.(widgetTimer);
       widgetTimer = null;
     }
     ctx.ui.setWidget?.('omni-quota', undefined);
@@ -46,11 +46,9 @@ export default function omniStatusExtension(pi: ExtensionAPI): void {
     if (args.includes('--widget')) {
       widgetActive = true;
       await updateWidget(ctx);
-      if (ctx.setInterval) {
-        widgetTimer = ctx.setInterval(() => {
-          void updateWidget(ctx);
-        }, 60000);
-      }
+      widgetTimer = ctx.setInterval(() => {
+        void updateWidget(ctx);
+      }, 60000);
       ctx.ui.notify('OmniRoute widget enabled above editor (updates every 60s).', 'info');
       return;
     }
@@ -82,7 +80,7 @@ export default function omniStatusExtension(pi: ExtensionAPI): void {
           display: true,
           attribution: 'agent',
         },
-        { triggerTurn: false }
+        { triggerTurn: false },
       );
 
       const activeBadge = data.allowed ? 'active' : 'restricted';

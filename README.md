@@ -2,6 +2,7 @@
 
 <img width="1691" height="378" alt="image" src="https://github.com/user-attachments/assets/52e6a01f-4c41-420b-a63a-344ccc411edc" />
 
+Совместим с OMP 19.2+ (новый рендеринг `@oh-my-pi/pi-tui`). Для более старых версий OMP используйте тег v1.0.0.
 
 Компактная панель квот OmniRoute для **OMP (Oh My Pi)**: остатки по аккаунтам и моделям, время сброса и обновление upstream-квот без сообщений в истории чата.
 

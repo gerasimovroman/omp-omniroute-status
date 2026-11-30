@@ -1,11 +1,30 @@
 import type { ExtensionCommandContext } from '@oh-my-pi/pi-coding-agent';
-import { matchesKey, truncateToWidth, visibleWidth } from '@oh-my-pi/pi-tui';
+import { decodeKey } from '@oh-my-pi/pi-tui/driver/input/keys';
+import { truncate, visibleWidth } from '@oh-my-pi/pi-tui/text/width';
 import { fetchUsage, refreshAllConnections } from './api.ts';
 import { extractQuotaRows } from './formatter.ts';
 import type { OmniConfig, OmniUsageResponse } from './types.ts';
 
-export async function showQuotaPanel(ctx: ExtensionCommandContext, options: Partial<OmniConfig>, refresh: boolean): Promise<void> {
-  await ctx.ui.custom<void>((tui, theme, _keybindings, done) => {
+interface PanelUiHost {
+  requestRender(): void;
+  size(): { columns: number; rows: number };
+}
+
+interface PanelTheme {
+  fg(token: string, text: string): string;
+  bold(text: string): string;
+  dark?: boolean;
+  symbols: { symbol(name: string): string; box: { horizontal: string } };
+}
+
+const STRIP_CTRL = /[\x00-\x1f\x7f-\x9f]/g;
+
+export async function showQuotaPanel(
+  ctx: ExtensionCommandContext,
+  options: Partial<OmniConfig>,
+  refresh: boolean,
+): Promise<void> {
+  await ctx.ui.custom<void>((ui: PanelUiHost, theme: PanelTheme, _keybindings, done) => {
     let data: OmniUsageResponse | undefined;
     let error = '';
     let loading = false;
@@ -19,7 +38,7 @@ export async function showQuotaPanel(ctx: ExtensionCommandContext, options: Part
       if (loading || closed) return;
       loading = true;
       error = '';
-      tui.requestRender();
+      ui.requestRender();
       try {
         if (forceRefresh) await refreshAllConnections();
         const result = await fetchUsage(options);
@@ -31,7 +50,7 @@ export async function showQuotaPanel(ctx: ExtensionCommandContext, options: Part
         if (!closed) error = cause instanceof Error ? cause.message : String(cause);
       } finally {
         loading = false;
-        if (!closed) tui.requestRender();
+        if (!closed) ui.requestRender();
       }
     }
 
@@ -47,17 +66,24 @@ export async function showQuotaPanel(ctx: ExtensionCommandContext, options: Part
         for (const provider of providers) counts.set(provider.provider, (counts.get(provider.provider) ?? 0) + 1);
 
         for (const provider of providers) {
-          const providerName = provider.provider.replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+          const providerName = (provider.provider).replace(STRIP_CTRL, "");
           const filter = options.filter?.toLowerCase() ?? '';
-          const rows = extractQuotaRows(provider.quotas, options.compact, providerName.toLowerCase().includes(filter) ? '' : filter);
+          const rows = extractQuotaRows(
+            provider.quotas,
+            options.compact,
+            providerName.toLowerCase().includes(filter) ? '' : filter,
+          );
           const index = (seen.get(provider.provider) ?? 0) + 1;
           seen.set(provider.provider, index);
           if (rows.length === 0) continue;
           if (body.length > 0) body.push('');
           const account = (counts.get(provider.provider) ?? 0) > 1 ? ` #${index}` : '';
-          const plan = provider.plan ? ` · ${provider.plan.replace(/[\x00-\x1f\x7f-\x9f]/g, '')}` : '';
+          const plan = provider.plan ? ` · ${(provider.plan).replace(STRIP_CTRL, "")}` : '';
           const credits = provider.bankedResetCredits === undefined ? '' : ` · ${provider.bankedResetCredits} resets`;
-          body.push(theme.bold(theme.fg('accent', `${providerName.toUpperCase()}${account}`)) + theme.fg('muted', `${plan}${credits}`));
+          body.push(
+            theme.bold(theme.fg('accent', `${providerName.toUpperCase()}${account}`)) +
+              theme.fg('muted', `${plan}${credits}`),
+          );
 
           for (const row of rows) {
             const name = row.name.replace(/[\x00-\x1f\x7f-\x9f*]/g, '');
@@ -71,17 +97,23 @@ export async function showQuotaPanel(ctx: ExtensionCommandContext, options: Part
               const minutes = Math.ceil((Date.parse(row.resetAt) - Date.now()) / 60000);
               if (!Number.isFinite(minutes)) reset = 'unknown reset';
               else if (minutes <= 0) reset = 'reset due';
-              else if (minutes >= 1440) reset = `${Math.floor(minutes / 1440)}d ${Math.floor(minutes % 1440 / 60)}h`;
+              else if (minutes >= 1440) reset = `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`;
               else if (minutes >= 60) reset = `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
               else reset = `${minutes}m`;
             }
 
             if (innerWidth >= 60) {
               const nameWidth = innerWidth - 32;
-              const label = truncateToWidth(name, nameWidth);
+              const label = truncate(name, nameWidth);
               const filled = Math.round(pct / 10);
-              const bar = theme.fg(color, '━'.repeat(filled)) + theme.fg('dim', '─'.repeat(10 - filled));
-              body.push(`  ${label}${' '.repeat(Math.max(0, nameWidth - visibleWidth(label)))} ${bar} ${theme.fg(color, remaining.padStart(6))}  ${theme.fg('muted', reset)}`);
+              const bar =
+                theme.fg(color, '━'.repeat(filled)) + theme.fg('dim', '─'.repeat(10 - filled));
+              body.push(
+                `  ${label}${' '.repeat(Math.max(0, nameWidth - visibleWidth(label)))} ${bar} ${theme.fg(
+                  color,
+                  remaining.padStart(6),
+                )}  ${theme.fg('muted', reset)}`,
+              );
             } else {
               body.push(`  ${theme.fg(color, remaining.padStart(6))}  ${name}`);
               body.push(theme.fg('muted', `          reset: ${reset}`));
@@ -91,47 +123,50 @@ export async function showQuotaPanel(ctx: ExtensionCommandContext, options: Part
 
         if (!data && loading) body.push(theme.fg('muted', 'Loading quotas…'));
         else if (data && body.length === 0) body.push(theme.fg('muted', 'No matching quotas.'));
-        if (error) body.unshift(theme.fg('error', error.replace(/[\x00-\x1f\x7f-\x9f]/g, '')));
+        if (error) body.unshift(theme.fg('error', (error).replace(STRIP_CTRL, "")));
         if (data && !data.allowed) body.unshift(theme.fg('warning', 'OmniRoute access restricted'));
 
-        pageSize = Math.max(1, tui.terminal.rows - 10);
+        pageSize = Math.max(1, ui.size().rows - 10);
         maxScroll = Math.max(0, body.length - pageSize);
         scroll = Math.min(scroll, maxScroll);
-        const horizontal = theme.symbol('boxRound.horizontal');
+        const horizontal = theme.symbols.box.horizontal;
         const border = theme.fg('borderMuted', horizontal.repeat(Math.max(1, width)));
         const status = loading ? ' · refreshing…' : updatedAt ? ` · ${updatedAt}` : '';
-        const position = maxScroll > 0 ? ` · ${scroll + 1}–${Math.min(scroll + pageSize, body.length)}/${body.length}` : '';
+        const position =
+          maxScroll > 0 ? ` · ${scroll + 1}–${Math.min(scroll + pageSize, body.length)}/${body.length}` : '';
         const lines = [
           border,
           `  ${theme.bold(theme.fg('accent', 'OmniRoute quotas'))}${theme.fg('muted', `${status}${position}`)}`,
           '',
-          ...body.slice(scroll, scroll + pageSize).map(line => `  ${line}`),
+          ...body.slice(scroll, scroll + pageSize).map((line) => `  ${line}`),
           '',
           `  ${theme.fg('muted', 'esc close · r refresh · ↑↓ scroll')}`,
           border,
         ];
-        return lines.map(line => truncateToWidth(line, width));
+        return lines.map((line) => truncate(line, width));
       },
       handleInput(input: string): void {
-        if (matchesKey(input, 'escape') || matchesKey(input, 'ctrl+c')) {
+        const key = decodeKey(input);
+        if (key === null) return;
+        if (key.id === 'escape' || key.id === 'ctrl+c') {
           if (!closed) {
             closed = true;
             done();
           }
           return;
         }
-        if (input === 'r' || input === 'R') {
+        if (key.id === 'r') {
           void load(true);
           return;
         }
-        if (matchesKey(input, 'up')) scroll = Math.max(0, scroll - 1);
-        else if (matchesKey(input, 'down')) scroll = Math.min(maxScroll, scroll + 1);
-        else if (matchesKey(input, 'pageUp')) scroll = Math.max(0, scroll - pageSize);
-        else if (matchesKey(input, 'pageDown')) scroll = Math.min(maxScroll, scroll + pageSize);
-        else if (matchesKey(input, 'home')) scroll = 0;
-        else if (matchesKey(input, 'end')) scroll = maxScroll;
+        if (key.id === 'up') scroll = Math.max(0, scroll - 1);
+        else if (key.id === 'down') scroll = Math.min(maxScroll, scroll + 1);
+        else if (key.id === 'pageUp') scroll = Math.max(0, scroll - pageSize);
+        else if (key.id === 'pageDown') scroll = Math.min(maxScroll, scroll + pageSize);
+        else if (key.id === 'home') scroll = 0;
+        else if (key.id === 'end') scroll = maxScroll;
         else return;
-        tui.requestRender();
+        ui.requestRender();
       },
       dispose(): void {
         closed = true;

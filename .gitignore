@@ -9,6 +9,10 @@ node_modules/
 config.local.*
 .omni-status.json
 .omp/
+plugins/
+access_token.json
+*.lock
+/lock
 *.log
 .DS_Store
 coverage/
